@@ -7,6 +7,7 @@ struct ContentView: View {
 
     @State private var showCalibration = false
     @State private var showPlan = false
+    @State private var showAudit = false
     @State private var editingSlot: MedSlot?
     @State private var draftTime = Date()
     @State private var showDateSheet = false
@@ -82,6 +83,21 @@ struct ContentView: View {
 
                     if showPlan {
                         planBody
+                    }
+
+                    foldRow(
+                        icon: "bell.badge", title: "响铃排查",
+                        summary: auditSummary, isOpen: showAudit
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.2)) { showAudit.toggle() }
+                        if showAudit {
+                            Task { await scheduler.auditScheduledReminders() }
+                        }
+                    }
+                    .padding(.top, 10)
+
+                    if showAudit {
+                        auditBody
                     }
 
                     Color.clear
@@ -561,6 +577,86 @@ struct ContentView: View {
             return "已排定 · 下次 \(AlarmScheduler.dateText(next.date)) \(AlarmScheduler.timeText(next.date))"
         }
         return "未排定"
+    }
+
+    private var auditSummary: String {
+        if scheduler.scheduledItems.isEmpty { return "查询已排定的提醒" }
+        return "\(scheduler.scheduledItems.count) 条待触发"
+    }
+
+    /// 响铃排查：列出系统里实际存在的全部待触发提醒，与「未来计划」对照，
+    /// 凡是不在这里的响铃说明是残留闹钟，点「清除全部并重建」即可清掉
+    private var auditBody: some View {
+        VStack(spacing: 0) {
+            ForEach(scheduler.scheduledItems) { item in
+                auditRow(item)
+            }
+            if scheduler.scheduledItems.isEmpty {
+                Text("没有查询到待触发的提醒 · 点一下标题重新查询")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.4))
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 12)
+            }
+
+            Button {
+                Task { await scheduler.purgeAndRebuild() }
+            } label: {
+                Text("清除全部并按当前设置重建")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(
+                        Color.orange.opacity(0.12),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 6)
+
+            if let time = scheduler.auditTime {
+                Text("查询于 \(AlarmScheduler.timeText(time)) · 共 \(scheduler.scheduledItems.count) 条")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.35))
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 8)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+    }
+
+    private func auditRow(_ item: ScheduledItem) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(AlarmScheduler.dateText(item.date)) \(AlarmScheduler.weekdayText(item.date)) \(AlarmScheduler.timeText(item.date))")
+                    .font(.system(size: 13, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                Text(item.title)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.4))
+                    .lineLimit(1)
+            }
+            Spacer()
+            Text(item.kind.rawValue)
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .background(kindColor(item.kind).opacity(0.15), in: Capsule())
+                .foregroundStyle(kindColor(item.kind))
+        }
+        .padding(.vertical, 8)
+    }
+
+    private func kindColor(_ kind: ScheduledItem.Kind) -> Color {
+        switch kind {
+        case .system: return .orange
+        case .notification: return Color(red: 0.56, green: 0.64, blue: 1)
+        case .snooze: return .yellow
+        case .test: return .green
+        }
     }
 
     private var calibrationBody: some View {

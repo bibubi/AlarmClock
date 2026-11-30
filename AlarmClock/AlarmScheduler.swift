@@ -42,6 +42,21 @@ enum DoseAction: String {
     var label: String { self == .taken ? "已服用" : "已跳过" }
 }
 
+/// 一条已排定的提醒（系统闹钟或本地通知），用于「响铃排查」页面
+struct ScheduledItem: Identifiable {
+    enum Kind: String {
+        case system = "系统闹钟"
+        case notification = "本地通知"
+        case snooze = "稍后提醒"
+        case test = "测试"
+    }
+
+    let id: String
+    let kind: Kind
+    let title: String
+    let date: Date
+}
+
 // MARK: - Scheduler
 
 @MainActor
@@ -64,6 +79,7 @@ final class AlarmScheduler: ObservableObject {
         static let records = "med.records"
         static let snoozeUntil = "med.snoozeUntil"
         static let snoozeDose = "med.snoozeDose"
+        static let snoozeAlarmID = "med.snoozeAlarmID"
         static let alarmIDs = "med.alarmIDs"
         static let testAlarmID = "med.testAlarmID"
         static let testFireDate = "med.testFireDate"
@@ -110,6 +126,10 @@ final class AlarmScheduler: ObservableObject {
     @Published private(set) var isTestRing = false
     /// 测试提醒实际挂在哪条通道上，直接显示给用户，便于判断锁屏会不会响
     @Published private(set) var testArmInfo = ""
+    /// 「响铃排查」查询结果：当前所有已排定的提醒（系统闹钟 + 本地通知）
+    @Published private(set) var scheduledItems: [ScheduledItem] = []
+    /// 上次查询时间
+    @Published private(set) var auditTime: Date?
 
     private var records: [String: String] = [:]
     private var alarmIDs: [String: String] = [:]   // doseId -> AlarmKit UUID
@@ -156,6 +176,13 @@ final class AlarmScheduler: ObservableObject {
            let decoded = try? JSONDecoder().decode([PlannedDose].self, from: data) {
             plan = decoded
         }
+        // 关键：恢复已排定系统闹钟的 ID 对照表。
+        // 不恢复的话，重启后无法取消旧的 AlarmKit 闹钟，会出现「按旧时间乱响」的残留闹铃
+        if let data = defaults.data(forKey: Keys.alarmIDs),
+           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+            alarmIDs = decoded
+        }
+        snoozeAlarmID = defaults.string(forKey: Keys.snoozeAlarmID)
         if let until = defaults.object(forKey: Keys.snoozeUntil) as? Date,
            let data = defaults.data(forKey: Keys.snoozeDose),
            let dose = try? JSONDecoder().decode(PlannedDose.self, from: data) {
@@ -528,6 +555,11 @@ final class AlarmScheduler: ObservableObject {
 
     private func persistSnooze() {
         defaults.set(snoozeUntil, forKey: Keys.snoozeUntil)
+        if let id = snoozeAlarmID {
+            defaults.set(id, forKey: Keys.snoozeAlarmID)
+        } else {
+            defaults.removeObject(forKey: Keys.snoozeAlarmID)
+        }
         if let dose = snoozedDose, let data = encode(dose) {
             defaults.set(data, forKey: Keys.snoozeDose)
         } else {
@@ -552,6 +584,91 @@ final class AlarmScheduler: ObservableObject {
         }
         #endif
         alarmIDs = [:]
+        defaults.removeObject(forKey: Keys.alarmIDs)
+    }
+
+    // MARK: 响铃排查（查询已排定的提醒）
+
+    /// 查询当前实际已排定的全部提醒：已知的系统闹钟 + 待触发的本地通知。
+    /// 用来回答「为什么响铃」：把每个会响的时刻、通道列出来对照。
+    func auditScheduledReminders() async {
+        var items: [ScheduledItem] = []
+        let now = Date()
+
+        // 1. 已知的系统闹钟（AlarmKit，按剂次 ID 对照计划时间）
+        for (doseId, _) in alarmIDs {
+            if let dose = plannedDose(from: doseId) {
+                items.append(ScheduledItem(
+                    id: "sys-\(doseId)",
+                    kind: .system,
+                    title: "该吃药了 · \(dose.slot.label)剂",
+                    date: dose.date
+                ))
+            }
+        }
+        if snoozeAlarmID != nil, let dose = snoozedDose, let until = snoozeUntil {
+            items.append(ScheduledItem(
+                id: "sys-snooze",
+                kind: .snooze,
+                title: "稍后提醒 · \(dose.slot.label)剂",
+                date: until
+            ))
+        }
+        if testAlarmID != nil, let fire = testFireDate {
+            items.append(ScheduledItem(id: "sys-test", kind: .test, title: "测试提醒", date: fire))
+        }
+
+        // 2. 待触发的本地通知（含系统闹钟失败后退化为通知的那部分）
+        let pending = await UNUserNotificationCenter.current().pendingNotificationRequests()
+        for req in pending {
+            guard let trigger = req.trigger as? UNTimeIntervalNotificationTrigger else { continue }
+            let fire = now.addingTimeInterval(trigger.timeInterval)
+            let kind: ScheduledItem.Kind
+            if req.identifier == Self.snoozeNotificationID {
+                kind = .snooze
+            } else if req.identifier == Self.testNotificationID {
+                kind = .test
+            } else if req.identifier.hasPrefix("med.") {
+                kind = .notification
+            } else {
+                continue
+            }
+            items.append(ScheduledItem(
+                id: "ntf-\(req.identifier)",
+                kind: kind,
+                title: req.content.title,
+                date: fire
+            ))
+        }
+
+        items.sort { $0.date < $1.date }
+        scheduledItems = items
+        auditTime = now
+    }
+
+    /// 一键清除全部已排定的提醒（系统闹钟 + 本地通知 + 稍后提醒 + 测试），
+    /// 然后按当前设置重新排定。用于清理历史残留的「乱响」闹钟。
+    func purgeAndRebuild() async {
+        rebuildTask?.cancel()
+        rebuildTask = nil
+        rebuildGeneration += 1
+        await cancelAllScheduled()
+        await cancelSnoozeReminder()
+        await cancelTestReminder()
+        clearSnooze()
+        scheduledItems = []
+        auditTime = nil
+        scheduleRebuild()
+    }
+
+    /// 从剂次 ID（"epoch-slot"）反查剂次；优先用内存里的 plan
+    private func plannedDose(from doseId: String) -> PlannedDose? {
+        if let dose = plan.first(where: { $0.id == doseId }) { return dose }
+        let parts = doseId.split(separator: "-")
+        guard parts.count == 2,
+              let epoch = Double(parts[0]),
+              let slot = MedSlot(rawValue: String(parts[1])) else { return nil }
+        return PlannedDose(date: Date(timeIntervalSince1970: epoch), slot: slot)
     }
 
     // MARK: record
