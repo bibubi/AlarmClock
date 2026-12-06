@@ -47,6 +47,16 @@ struct ContentView: View {
                 Task { await scheduler.refreshOnActive() }
             }
         }
+        .onChange(of: scheduler.isRunning) { _, running in
+            // 启动提醒后自动收起编辑区，运行期间不允许修改设置
+            if running {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showCalibration = false
+                    showReminderText = false
+                    editingSlot = nil
+                }
+            }
+        }
     }
 
     // MARK: - Main
@@ -59,9 +69,21 @@ struct ContentView: View {
                         .padding(.bottom, 14)
 
                     intervalCard
+                        .opacity(scheduler.isRunning ? 0.45 : 1)
+                        .disabled(scheduler.isRunning)
 
                     timeCard
                         .padding(.top, 12)
+                        .opacity(scheduler.isRunning ? 0.45 : 1)
+                        .disabled(scheduler.isRunning)
+
+                    if scheduler.isRunning {
+                        Text("提醒运行中 · 请先停止提醒再修改设置")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.orange.opacity(0.8))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 8)
+                    }
 
                     foldRow(
                         icon: "text.quote", title: "提醒文案",
@@ -71,6 +93,8 @@ struct ContentView: View {
                         if showReminderText { draftReminderText = scheduler.reminderText }
                     }
                     .padding(.top, 10)
+                    .opacity(scheduler.isRunning ? 0.45 : 1)
+                    .disabled(scheduler.isRunning)
 
                     if showReminderText {
                         reminderTextBody
@@ -83,6 +107,8 @@ struct ContentView: View {
                         withAnimation(.easeInOut(duration: 0.2)) { showCalibration.toggle() }
                     }
                     .padding(.top, 10)
+                    .opacity(scheduler.isRunning ? 0.45 : 1)
+                    .disabled(scheduler.isRunning)
 
                     if showCalibration {
                         calibrationBody

@@ -302,14 +302,21 @@ final class AlarmScheduler: ObservableObject {
         rebuildGeneration += 1
         await cancelAllScheduled()
         await cancelSnoozeReminder()
+        await cancelTestReminder()
         monitor?.invalidate()
         monitor = nil
         stopRinging()
         clearSnooze()
         isRunning = false
         defaults.set(false, forKey: Keys.isRunning)
+        // 停止后计划彻底清空，避免界面上还留着旧计划
         plan = []
+        defaults.removeObject(forKey: Keys.plan)
         scheduleDescription = ""
+        // 排查结果一并清空，停止后应为空
+        scheduledItems = []
+        auditTime = nil
+        testArmInfo = ""
     }
 
     func refreshOnActive() async {
