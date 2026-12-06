@@ -430,7 +430,7 @@ final class AlarmScheduler: ObservableObject {
     @available(iOS 26.0, *)
     private func scheduleAlarmKit(_ dose: PlannedDose, at date: Date, manager: AlarmManager) async throws -> UUID {
         let alert = AlarmPresentation.Alert(
-            title: reminderText,
+            title: LocalizedStringResource(stringLiteral: reminderText),
             stopButton: AlarmButton(
                 text: "知道了",
                 textColor: .white,
