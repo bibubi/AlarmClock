@@ -8,6 +8,8 @@ struct ContentView: View {
     @State private var showCalibration = false
     @State private var showPlan = false
     @State private var showAudit = false
+    @State private var showReminderText = false
+    @State private var draftReminderText = ""
     @State private var editingSlot: MedSlot?
     @State private var draftTime = Date()
     @State private var showDateSheet = false
@@ -60,6 +62,19 @@ struct ContentView: View {
 
                     timeCard
                         .padding(.top, 12)
+
+                    foldRow(
+                        icon: "text.quote", title: "提醒文案",
+                        summary: scheduler.reminderText, isOpen: showReminderText
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.2)) { showReminderText.toggle() }
+                        if showReminderText { draftReminderText = scheduler.reminderText }
+                    }
+                    .padding(.top, 10)
+
+                    if showReminderText {
+                        reminderTextBody
+                    }
 
                     foldRow(
                         icon: "target", title: "服药校准",
@@ -568,6 +583,71 @@ struct ContentView: View {
         .buttonStyle(.plain)
     }
 
+    // MARK: 提醒文案
+
+    private var reminderTextBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                TextField("输入提醒文字", text: $draftReminderText)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(
+                        Color.white.opacity(0.1),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .submitLabel(.done)
+                    .onSubmit { applyReminderText() }
+
+                Button {
+                    applyReminderText()
+                } label: {
+                    Text("保存")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(
+                            Color.orange.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(["该吃药了", "够钟吃药", "吃药时间到"], id: \.self) { preset in
+                    Button {
+                        draftReminderText = preset
+                        applyReminderText()
+                    } label: {
+                        Text(preset)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.white.opacity(0.08), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Text("系统闹钟、通知与响铃页都会使用这段文字")
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.35))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+    }
+
+    private func applyReminderText() {
+        let trimmed = draftReminderText.trimmingCharacters(in: .whitespacesAndNewlines)
+        scheduler.reminderText = trimmed.isEmpty ? AlarmScheduler.defaultReminderText : trimmed
+        draftReminderText = scheduler.reminderText
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
     private var calibrationSummary: String {
         "上次：\(AlarmScheduler.dateText(scheduler.lastDoseDate)) \(scheduler.lastDoseSlot.label)"
     }
@@ -922,7 +1002,7 @@ struct RingingView: View {
                 }
 
                 VStack(spacing: 10) {
-                    Text(scheduler.isTestRing ? "测试提醒" : "该吃药了")
+                    Text(scheduler.isTestRing ? "测试提醒" : scheduler.reminderText)
                         .font(.system(size: 30, weight: .bold, design: .rounded))
 
                     if scheduler.isTestRing {

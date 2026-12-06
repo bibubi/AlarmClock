@@ -81,6 +81,7 @@ final class AlarmScheduler: ObservableObject {
         static let snoozeDose = "med.snoozeDose"
         static let snoozeAlarmID = "med.snoozeAlarmID"
         static let alarmIDs = "med.alarmIDs"
+        static let reminderText = "med.reminderText"
         static let testAlarmID = "med.testAlarmID"
         static let testFireDate = "med.testFireDate"
     }
@@ -89,6 +90,8 @@ final class AlarmScheduler: ObservableObject {
     static let snoozeNotificationID = "med.snooze"
     static let testNotificationID = "medtest"
     static let testDelay: TimeInterval = 10
+    static let defaultReminderText = "该吃药了"
+    static let reminderTextMaxLength = 24
     /// 通知提示音（三音上行循环 ~28 秒）；随包内 chime.wav 生成
     static let notificationSound = "chime.wav"
 
@@ -108,6 +111,26 @@ final class AlarmScheduler: ObservableObject {
     }
     @Published var lastDoseSlot: MedSlot {
         didSet { persist(); scheduleRebuild() }
+    }
+    /// 提醒文案（系统闹钟标题、通知标题、App 内响铃页都用它）
+    @Published var reminderText: String {
+        didSet {
+            let trimmed = reminderText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                if reminderText != Self.defaultReminderText {
+                    reminderText = Self.defaultReminderText
+                }
+                return
+            }
+            if trimmed.count > Self.reminderTextMaxLength {
+                reminderText = String(trimmed.prefix(Self.reminderTextMaxLength))
+                return
+            }
+            guard reminderText != oldValue else { return }
+            persist()
+            // 文案已写进系统闹钟，改完必须重建才会生效
+            scheduleRebuild()
+        }
     }
     @Published private(set) var isRunning: Bool
 
@@ -152,6 +175,9 @@ final class AlarmScheduler: ObservableObject {
         morningMinutes = defaults.object(forKey: Keys.morningMinutes) as? Int ?? 7 * 60 + 30
         eveningMinutes = defaults.object(forKey: Keys.eveningMinutes) as? Int ?? Self.defaultEveningMinutes
         lastDoseSlot = MedSlot(rawValue: defaults.string(forKey: Keys.lastDoseSlot) ?? "") ?? .evening
+        let storedText = defaults.string(forKey: Keys.reminderText)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        reminderText = storedText.isEmpty ? Self.defaultReminderText : storedText
 
         if let stored = defaults.object(forKey: Keys.lastDoseDate) as? Date {
             lastDoseDate = stored
@@ -404,7 +430,7 @@ final class AlarmScheduler: ObservableObject {
     @available(iOS 26.0, *)
     private func scheduleAlarmKit(_ dose: PlannedDose, at date: Date, manager: AlarmManager) async throws -> UUID {
         let alert = AlarmPresentation.Alert(
-            title: "该吃药了",
+            title: reminderText,
             stopButton: AlarmButton(
                 text: "知道了",
                 textColor: .white,
@@ -475,7 +501,7 @@ final class AlarmScheduler: ObservableObject {
         let interval = dose.date.timeIntervalSinceNow
         guard interval > 0.5 else { return }
         let content = UNMutableNotificationContent()
-        content.title = "该吃药了"
+        content.title = reminderText
         content.body = "\(Self.dateText(dose.date)) \(Self.timeText(dose.date)) · \(dose.slot.label)剂"
         content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: Self.notificationSound))
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
@@ -517,7 +543,7 @@ final class AlarmScheduler: ObservableObject {
         }
 
         let content = UNMutableNotificationContent()
-        content.title = "该吃药了"
+        content.title = reminderText
         content.body = "\(Self.dateText(dose.date)) \(Self.timeText(dose.date)) · \(dose.slot.label)剂 尚未记录"
         content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: Self.notificationSound))
         let trigger = UNTimeIntervalNotificationTrigger(
@@ -601,7 +627,7 @@ final class AlarmScheduler: ObservableObject {
                 items.append(ScheduledItem(
                     id: "sys-\(doseId)",
                     kind: .system,
-                    title: "该吃药了 · \(dose.slot.label)剂",
+                    title: "\(reminderText) · \(dose.slot.label)剂",
                     date: dose.date
                 ))
             }
@@ -892,6 +918,7 @@ final class AlarmScheduler: ObservableObject {
         defaults.set(eveningMinutes, forKey: Keys.eveningMinutes)
         defaults.set(lastDoseDate, forKey: Keys.lastDoseDate)
         defaults.set(lastDoseSlot.rawValue, forKey: Keys.lastDoseSlot)
+        defaults.set(reminderText, forKey: Keys.reminderText)
     }
 
     private func persistRecords() {
