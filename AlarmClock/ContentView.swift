@@ -686,6 +686,7 @@ struct ContentView: View {
     }
 
     private var auditSummary: String {
+        if scheduler.systemAlarmOrphans > 0 { return "发现 \(scheduler.systemAlarmOrphans) 条旧残留" }
         if scheduler.scheduledItems.isEmpty { return "查询已排定的提醒" }
         return "\(scheduler.scheduledItems.count) 条待触发"
     }
@@ -703,6 +704,37 @@ struct ContentView: View {
                     .foregroundStyle(.white.opacity(0.4))
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 12)
+            }
+
+            HStack(spacing: 6) {
+                Text("系统内闹钟：\(scheduler.systemAlarmTotal) 条")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+                Spacer()
+                if scheduler.systemAlarmOrphans > 0 {
+                    Text("未登记残留 \(scheduler.systemAlarmOrphans) 条")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.red)
+                }
+            }
+            .padding(.vertical, 8)
+
+            if scheduler.systemAlarmOrphans > 0 {
+                Button {
+                    Task { await scheduler.cancelOrphanSystemAlarms() }
+                } label: {
+                    Text("取消旧版本残留闹钟（\(scheduler.systemAlarmOrphans) 条）")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(
+                            Color.red.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 6)
             }
 
             Button {

@@ -153,6 +153,12 @@ final class AlarmScheduler: ObservableObject {
     @Published private(set) var scheduledItems: [ScheduledItem] = []
     /// 上次查询时间
     @Published private(set) var auditTime: Date?
+    /// 系统里本 App 当前的闹钟总数（含未登记的旧版本残留）
+    @Published private(set) var systemAlarmTotal = 0
+    /// 其中未登记、来源不明的残留闹钟数量
+    @Published private(set) var systemAlarmOrphans = 0
+    /// 上次扫描系统闹钟的时间
+    @Published private(set) var lastSystemScan: Date?
 
     private var records: [String: String] = [:]
     private var alarmIDs: [String: String] = [:]   // doseId -> AlarmKit UUID
@@ -316,6 +322,9 @@ final class AlarmScheduler: ObservableObject {
         // 排查结果一并清空，停止后应为空
         scheduledItems = []
         auditTime = nil
+        systemAlarmTotal = 0
+        systemAlarmOrphans = 0
+        lastSystemScan = nil
         testArmInfo = ""
     }
 
@@ -609,15 +618,64 @@ final class AlarmScheduler: ObservableObject {
         }
         #if canImport(AlarmKit)
         if #available(iOS 26.0, *) {
+            // 先按登记表逐个取消
             for uuidStr in alarmIDs.values {
                 if let uuid = UUID(uuidString: uuidStr) {
                     try? await AlarmManager.shared.cancel(id: uuid)
                 }
             }
+            // 再枚举系统里本 App 的全部闹钟一并取消：
+            // 旧版本遗留、登记表丢失的闹钟只能靠枚举才找得到
+            for alarm in AlarmManager.shared.alarms {
+                try? await AlarmManager.shared.cancel(id: alarm.id)
+            }
         }
         #endif
         alarmIDs = [:]
         defaults.removeObject(forKey: Keys.alarmIDs)
+        systemAlarmTotal = 0
+        systemAlarmOrphans = 0
+    }
+
+    // MARK: 系统闹钟扫描（清理旧版本残留）
+
+    /// 本 App 自己登记过的闹钟 ID
+    private var trackedAlarmIDs: Set<String> {
+        var set = Set(alarmIDs.values)
+        if let id = snoozeAlarmID { set.insert(id) }
+        if let id = testAlarmID { set.insert(id) }
+        return set
+    }
+
+    /// 扫描系统里本 App 的全部闹钟，统计未登记（旧版本遗留）的数量
+    func scanSystemAlarms() {
+        #if canImport(AlarmKit)
+        if #available(iOS 26.0, *) {
+            let all = AlarmManager.shared.alarms
+            let tracked = trackedAlarmIDs
+            systemAlarmTotal = all.count
+            systemAlarmOrphans = all.filter { !tracked.contains($0.id.uuidString) }.count
+            lastSystemScan = Date()
+            return
+        }
+        #endif
+        systemAlarmTotal = 0
+        systemAlarmOrphans = 0
+        lastSystemScan = Date()
+    }
+
+    /// 只取消未登记的旧版本残留闹钟，保留当前正常排期
+    func cancelOrphanSystemAlarms() async {
+        #if canImport(AlarmKit)
+        if #available(iOS 26.0, *) {
+            let tracked = trackedAlarmIDs
+            for alarm in AlarmManager.shared.alarms where !tracked.contains(alarm.id.uuidString) {
+                try? await AlarmManager.shared.cancel(id: alarm.id)
+            }
+        }
+        #endif
+        scanSystemAlarms()
+        await auditScheduledReminders()
     }
 
     // MARK: 响铃排查（查询已排定的提醒）
@@ -677,6 +735,7 @@ final class AlarmScheduler: ObservableObject {
         items.sort { $0.date < $1.date }
         scheduledItems = items
         auditTime = now
+        scanSystemAlarms()
     }
 
     /// 一键清除全部已排定的提醒（系统闹钟 + 本地通知 + 稍后提醒 + 测试），
