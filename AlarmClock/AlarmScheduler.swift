@@ -626,7 +626,7 @@ final class AlarmScheduler: ObservableObject {
             }
             // 再枚举系统里本 App 的全部闹钟一并取消：
             // 旧版本遗留、登记表丢失的闹钟只能靠枚举才找得到
-            for alarm in AlarmManager.shared.alarms {
+            for alarm in (try? AlarmManager.shared.alarms) ?? [] {
                 try? await AlarmManager.shared.cancel(id: alarm.id)
             }
         }
@@ -651,7 +651,7 @@ final class AlarmScheduler: ObservableObject {
     func scanSystemAlarms() {
         #if canImport(AlarmKit)
         if #available(iOS 26.0, *) {
-            let all = AlarmManager.shared.alarms
+            let all = (try? AlarmManager.shared.alarms) ?? []
             let tracked = trackedAlarmIDs
             systemAlarmTotal = all.count
             systemAlarmOrphans = all.filter { !tracked.contains($0.id.uuidString) }.count
@@ -669,7 +669,8 @@ final class AlarmScheduler: ObservableObject {
         #if canImport(AlarmKit)
         if #available(iOS 26.0, *) {
             let tracked = trackedAlarmIDs
-            for alarm in AlarmManager.shared.alarms where !tracked.contains(alarm.id.uuidString) {
+            for alarm in (try? AlarmManager.shared.alarms) ?? []
+            where !tracked.contains(alarm.id.uuidString) {
                 try? await AlarmManager.shared.cancel(id: alarm.id)
             }
         }
